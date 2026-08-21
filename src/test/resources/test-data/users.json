@@ -1,0 +1,10 @@
+{
+  "standardUser": {
+    "username": "standard_user",
+    "password": "SecurePass123"
+  },
+  "invalidUser": {
+    "username": "not_a_user",
+    "password": "wrong_password"
+  }
+}

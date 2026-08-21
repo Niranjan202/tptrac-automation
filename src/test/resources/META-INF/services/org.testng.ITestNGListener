@@ -1,0 +1,13 @@
+# TestNG discovers listeners named here automatically, via the ServiceLoader.
+#
+# Registering them HERE rather than in testng.xml is deliberate. Listeners declared in
+# testng.xml apply only when the suite file is used; running a single class
+# (mvn test -Dtest=SomeClass -Dsurefire.suiteXmlFiles=) bypasses the suite entirely, and with
+# it the test-data cleanup — so that run silently leaves its records behind and the NEXT run
+# fails on data that should have been removed.
+#
+# ServiceLoader registration applies to every run regardless of how it was launched.
+com.framework.base.CleanupListener
+com.framework.base.RetryListener
+com.framework.base.AllureReportListener
+io.qameta.allure.testng.AllureTestNg

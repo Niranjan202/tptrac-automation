@@ -1,0 +1,37 @@
+[
+  {
+    "name": "Application defect",
+    "messageRegex": ".*AssertionError.*",
+    "matchedStatuses": ["failed"]
+  },
+  {
+    "name": "Session expired",
+    "messageRegex": ".*(Invalid session|SessionExpired).*",
+    "matchedStatuses": ["failed", "broken"]
+  },
+  {
+    "name": "Element not found / locator issue",
+    "messageRegex": ".*(strict mode violation|waiting for locator|not visible|Timeout .* exceeded).*",
+    "matchedStatuses": ["failed", "broken"]
+  },
+  {
+    "name": "Application still loading",
+    "messageRegex": ".*still showing its loading spinner.*",
+    "matchedStatuses": ["failed", "broken"]
+  },
+  {
+    "name": "Configuration problem",
+    "messageRegex": ".*(Missing required config|not found on the classpath|Test data file not found).*",
+    "matchedStatuses": ["failed", "broken"]
+  },
+  {
+    "name": "Test data cleanup problem",
+    "messageRegex": ".*(cleanup failed|Could not connect to the test database).*",
+    "matchedStatuses": ["failed", "broken"]
+  },
+  {
+    "name": "Browser or infrastructure failure",
+    "messageRegex": ".*(TargetClosed|Browser closed|net::ERR|Connection refused).*",
+    "matchedStatuses": ["failed", "broken"]
+  }
+]

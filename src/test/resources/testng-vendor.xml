@@ -1,0 +1,33 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!--
+  VENDOR MODULE ONLY.
+
+  The main testng.xml runs the auditor suite and then the vendor suite, which is the correct
+  order for a full regression: the auditor block creates the vendor, its user and the assessment
+  the vendor answers. This file exists for the case where only the vendor side needs exercising
+  against data that ALREADY exists.
+
+  Run it with cleanup DISABLED, or the pre-suite cleanup will delete the very vendor, user and
+  assessment these tests are about to use:
+
+    mvn test -Dsurefire.suiteXmlFiles=src/test/resources/testng-vendor.xml -Dcleanup.enabled=false
+
+  It needs a freshly scheduled assessment. VendorAssessmentSubmission answers and submits one,
+  and submission is one-way: run it a second time without a new assessment and it will correctly
+  fail at the Not Started check, because the questions have already been answered.
+
+  Sequential, and the classes are ordered: the read-only listing checks run first, then the
+  journey that writes.
+-->
+<suite name="VendorSuite">
+
+    <test name="VendorRegression">
+        <classes>
+            <!-- Read-only: safe to run at any time, changes nothing. -->
+            <class name="com.framework.tests.vendor.VendorAssessment"/>
+
+            <!-- Writes: answers every question and submits the assessment. -->
+            <class name="com.framework.tests.vendor.VendorAssessmentSubmission"/>
+        </classes>
+    </test>
+</suite>

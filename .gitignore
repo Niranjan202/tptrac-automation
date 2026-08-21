@@ -1,0 +1,34 @@
+# Build output
+target/
+*.class
+
+# Test reports & artifacts (generated after test run)
+test-output/
+screenshots/
+videos/
+.allure/
+# Allure trend history — generated, but kept outside target/ so `mvn clean` cannot
+# wipe it; without it the report's TREND panel has nothing to plot.
+.allure-history/
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+# Local credential overrides — must never be committed.
+config-local.properties
+src/test/resources/config-local.properties
+
+# Workbooks produced by the Download Questions export; regenerated every run.
+downloads/

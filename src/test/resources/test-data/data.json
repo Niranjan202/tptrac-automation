@@ -1,0 +1,7 @@
+{
+  "searchTerms": ["playwright", "automation", "testng"],
+  "products": [
+    { "id": 1, "name": "Sample Product A", "price": 19.99 },
+    { "id": 2, "name": "Sample Product B", "price": 29.99 }
+  ]
+}

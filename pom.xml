@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.framework</groupId>
+    <artifactId>playwright-java-framework</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <playwright.version>1.47.0</playwright.version>
+        <testng.version>7.10.2</testng.version>
+        <slf4j.version>2.0.13</slf4j.version>
+        <extentreports.version>5.1.2</extentreports.version>
+        <jackson.version>2.17.2</jackson.version>
+        <allure.version>2.29.0</allure.version>
+        <aspectj.version>1.9.22.1</aspectj.version>
+        <mssql.jdbc.version>12.8.1.jre11</mssql.jdbc.version>
+        <poi.version>5.2.3</poi.version>
+        <!-- Pinned to the version already in the local repository: this project builds offline,
+             so a newer one would simply fail to resolve. -->
+        <pdfbox.version>2.0.22</pdfbox.version>
+        <jakarta.mail.version>2.0.1</jakarta.mail.version>
+        <exec.plugin.version>3.4.1</exec.plugin.version>
+
+        <!-- true: always produce and email the report, build exits 0 even on test failures.
+             false: fail the build on test failure (CI), skipping report generation. -->
+        <surefire.failIgnore>true</surefire.failIgnore>
+
+        <!-- The suite to run. Defaults to the full regression; override to run one module:
+             mvn test -DsuiteXmlFile=src/test/resources/testng-vendor.xml
+             Declared as a property because a hardcoded <suiteXmlFile> in the plugin's
+             configuration cannot be overridden from the command line at all. -->
+        <suiteXmlFile>src/test/resources/testng.xml</suiteXmlFile>
+
+        <!-- overridable from CI: mvn test -Denv=qa -Dbrowser=chromium -->
+        <env>qa</env>
+        <browser>chromium</browser>
+        <headless>true</headless>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.microsoft.playwright</groupId>
+            <artifactId>playwright</artifactId>
+            <version>${playwright.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.testng</groupId>
+            <artifactId>testng</artifactId>
+            <version>${testng.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.aventstack</groupId>
+            <artifactId>extentreports</artifactId>
+            <version>${extentreports.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>io.qameta.allure</groupId>
+            <artifactId>allure-testng</artifactId>
+            <version>${allure.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.aspectj</groupId>
+            <artifactId>aspectjweaver</artifactId>
+            <version>${aspectj.version}</version>
+        </dependency>
+
+        <!-- Emails the Allure report when a run finishes. -->
+        <dependency>
+            <groupId>com.sun.mail</groupId>
+            <artifactId>jakarta.mail</artifactId>
+            <version>${jakarta.mail.version}</version>
+        </dependency>
+
+        <!-- JDBC driver for the test-data cleanup layer. TPTrac QA runs on SQL Server. -->
+        <dependency>
+            <groupId>com.microsoft.sqlserver</groupId>
+            <artifactId>mssql-jdbc</artifactId>
+            <version>${mssql.jdbc.version}</version>
+        </dependency>
+
+        <!--
+          Reads the .xlsx the "Export to Excel" download produces, so the exported rows can be
+          compared against what the screen shows. Without it the download tests could only
+          assert that a file arrived, not that its contents are right.
+          Version pinned to 5.2.3 because that is the complete set already present in the local
+          repository, and this project builds offline.
+        -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+
+        <!-- Builds the PDF summary the email attaches alongside the HTML report. PDFBox rather
+             than a heavier reporting library: the summary is a title, a totals table and a
+             per-module table, which is a page of text and lines, not a layout engine's job. -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+        </dependency>
+
+        <!-- Drivers for other engines, should the target database ever change.
+
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <version>9.0.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.4</version>
+        </dependency>
+
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc11</artifactId>
+            <version>23.5.0.24.07</version>
+        </dependency>
+        -->
+    </dependencies>
+
+    <build>
+        <finalName>playwright-java-framework</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.3.1</version>
+                <configuration>
+                    <!-- Lets the Allure report generate and email even when tests fail —
+                         which is precisely when the report matters most. Without this, Maven
+                         halts at surefire and the later test-phase steps never run.
+                         Trade-off: the build exits 0 on test failures. For CI, where the exit
+                         code gates the pipeline, run with -Dsurefire.failIgnore=false and read
+                         the pass/fail status from the email subject or the report instead. -->
+                    <testFailureIgnore>${surefire.failIgnore}</testFailureIgnore>
+                    <suiteXmlFiles>
+                        <suiteXmlFile>${suiteXmlFile}</suiteXmlFile>
+                    </suiteXmlFiles>
+                    <systemPropertyVariables>
+                        <env>${env}</env>
+                        <browser>${browser}</browser>
+                        <headless>${headless}</headless>
+                        <allure.results.directory>${project.build.directory}/allure-results</allure.results.directory>
+                    </systemPropertyVariables>
+                    <argLine>
+                        -javaagent:"${settings.localRepository}/org/aspectj/aspectjweaver/${aspectj.version}/aspectjweaver-${aspectj.version}.jar"
+                    </argLine>
+                </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.aspectj</groupId>
+                        <artifactId>aspectjweaver</artifactId>
+                        <version>${aspectj.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+
+            <!-- Generates the Allure HTML report from target/allure-results.
+                 Run: mvn allure:report   (output: target/site/allure-maven-plugin)
+                 or:  mvn allure:serve    (builds + opens it in a browser) -->
+            <plugin>
+                <groupId>io.qameta.allure</groupId>
+                <artifactId>allure-maven</artifactId>
+                <version>2.12.0</version>
+                <configuration>
+                    <reportVersion>${allure.version}</reportVersion>
+                    <resultsDirectory>${project.build.directory}/allure-results</resultsDirectory>
+                    <!-- NOTE: this plugin has no 'singleFile' option. The self-contained
+                         single-file report the email attaches is produced by AllureSingleFileGenerator,
+                         which drives the Allure CLI this plugin downloads into .allure/. -->
+                </configuration>
+                <executions>
+                    <!-- Generates the HTML report automatically after every run.
+                         Bound to the test phase and declared AFTER surefire, so it runs once
+                         the tests have finished. Output: target/site/allure-maven-plugin -->
+                    <execution>
+                        <id>generate-allure-report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Emails the generated report. Declared last so it runs after the report exists.
+                 Sending is a no-op unless email.enabled=true, and a mail failure never fails
+                 the build. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>email-allure-report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>com.framework.report.EmailReportSender</mainClass>
+                            <classpathScope>test</classpathScope>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

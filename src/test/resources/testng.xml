@@ -1,0 +1,145 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!--
+  Runs sequentially on purpose.
+
+  Every test signs in as the same Auditor account, and TPTrac appears to allow only one live
+  session per account — a second login displaces the first, and the displaced thread then
+  hits "Invalid session, please re-login." Running classes in parallel made the suite fight
+  itself. Restore parallel="classes" only once each thread has its own account.
+
+  CLASS ORDER IS A DEPENDENCY CHAIN, not a preference:
+    VendorDeployment creates "Deployment model A"
+      -> Vendor selects that model when creating "Citrus V"
+        -> VendorUserManagement selects BOTH that model and that vendor
+  Running them out of order leaves the later classes selecting records that do not exist yet.
+
+  Upload and SectionManagement depend on nothing and are depended on by nothing, so they sit
+  at the end where they cannot affect the chain above.
+
+  Listeners are NOT declared here. They are registered via the ServiceLoader, in
+  src/test/resources/META-INF/services/org.testng.ITestNGListener, so that they apply to
+  every run — including `mvn test -Dtest=SomeClass`, which bypasses this file.
+  Registered there: CleanupListener, RetryListener, AllureReportListener, AllureTestNg.
+-->
+<suite name="AuditorSuite">
+
+    <test name="AuditorRegression">
+        <classes>
+            <!-- 1. Authentication — nothing else can pass if this does not. -->
+            <class name="com.framework.tests.auditor.LoginTest"/>
+
+            <!-- 2. Auditor users — independent of the vendor chain below. -->
+            <class name="com.framework.tests.auditor.AuditorUser"/>
+
+            <!-- 3-5. The dependency chain: model -> vendor -> vendor user. -->
+            <class name="com.framework.tests.auditor.VendorDeployment"/>
+            <class name="com.framework.tests.auditor.Vendor"/>
+            <class name="com.framework.tests.auditor.VendorUserManagement"/>
+
+            <!-- 6. Standalone. -->
+            <class name="com.framework.tests.auditor.Upload"/>
+
+            <!-- 7-8. A second dependency chain: the section must exist before questions can
+                 be filed under it. QuestionLibrary verifies that up front and fails clearly
+                 rather than filing them under some other section. -->
+            <class name="com.framework.tests.auditor.SectionManagement"/>
+            <class name="com.framework.tests.auditor.QuestionLibrary"/>
+            <class name="com.framework.tests.auditor.QuestionnaireTemplateManagement"/>
+            <class name="com.framework.tests.auditor.DownloadQuestions"/>
+
+            <!-- 11. Assessment Calendar. Runs LAST because it consumes the whole chain above:
+                 it schedules the vendor from class 4 against the questionnaire template from
+                 class 9. Ordering is by position here, the convention this suite already uses
+                 for its dependency chains — no dependsOnGroups is introduced. -->
+            <class name="com.framework.tests.auditor.QuestionnaireAssessmentCreation"/>
+        </classes>
+    </test>
+
+    <!--
+      The VENDOR application: a separate deployment, a separate login, the far side of the same
+      flow. It runs after the auditor block for a reason that is not stylistic — every record it
+      asserts against is created above and hard-deleted by the cleanup layer before each run:
+
+        Vendor                        creates "Citrus V", the account's own vendor
+        VendorUserManagement          creates the vendor user these tests sign in as
+        QuestionnaireAssessmentCreation  schedules the assessment that must appear here
+
+      Run this block on its own and it finds no account, no vendor and nothing scheduled. To do
+      so deliberately for debugging, disable cleanup so it does not delete the previous run's
+      records: mvn test -Dtest=VendorAssessment -Dcleanup.enabled=false
+    -->
+    <test name="VendorRegression">
+        <classes>
+            <!-- Read-only checks on the listing. -->
+            <class name="com.framework.tests.vendor.VendorAssessment"/>
+
+            <!-- The end-to-end journey: answers every question and submits. It runs last
+                 because submission is one-way — once this class has run, the assessment is
+                 Submitted until the auditor block schedules a new one on the next run. -->
+            <class name="com.framework.tests.vendor.VendorAssessmentSubmission"/>
+        </classes>
+    </test>
+
+    <!--
+      The auditor's review of what the vendor just submitted — the third leg of one loop, and
+      the reason it runs LAST of all:
+
+        QuestionnaireAssessmentCreation  schedules the assessment
+        VendorAssessmentSubmission       answers and submits it   (vendor application)
+        AssessmentReview                 reviews it and raises observations
+
+      It needs an assessment sitting in "Review pending", which exists only after the vendor
+      block above has submitted one. Run alone it will correctly fail at the first assertion.
+    -->
+    <test name="AuditorReviewRegression">
+        <classes>
+            <class name="com.framework.tests.auditor.AssessmentReview"/>
+        </classes>
+    </test>
+
+    <!--
+      The vendor's answer to those observations — the fourth leg, and the one that closes the
+      loop. It runs LAST because it consumes what every block above produces:
+
+        QuestionnaireAssessmentCreation  schedules the assessment
+        VendorAssessmentSubmission       answers and submits it
+        AssessmentReview                 reviews it and raises Title 1..n
+        VendorObservationResponse        answers those observations
+
+      It needs the assessment Approved with its observations Open, which exists only after the
+      review block above has run. Run alone it will correctly fail at its first assertion.
+    -->
+    <test name="VendorObservationRegression">
+        <classes>
+            <class name="com.framework.tests.vendor.VendorObservationResponse"/>
+        </classes>
+    </test>
+
+    <!--
+      LAST IN THE CHAIN, and it closes the loop the whole suite has been building:
+
+        AssessmentReview            raised the observations
+        VendorObservationResponse   answered each as Claim Closed and submitted them
+        this block                  approves each response, submits it, closes the assessment
+
+      AuditorObservationApproval needs every observation sitting in "Claim Closed", which exists
+      only after the vendor block above has run — alone, it fails at its first assertion, by
+      design.
+
+      VendorObservationClosureVerification is the same flow's final step (the vendor confirming
+      the closure) and is a separate class only because it signs into the OTHER application: it
+      extends VendorBaseTest for the vendor base URL and, more importantly, for the sign-in that
+      survives the QA server's "Request is not safe" rejection without spending the vendor
+      account's two attempts.
+
+      ONE-WAY. Approving and closing an observation cannot be undone, so this block passes
+      against freshly created data — a full chain run with cleanup enabled — and not against a
+      database where it has already run.
+    -->
+    <test name="AuditorObservationApprovalRegression">
+        <classes>
+            <class name="com.framework.tests.auditor.AuditorObservationApproval"/>
+            <class name="com.framework.tests.vendor.VendorObservationClosureVerification"/>
+        </classes>
+    </test>
+</suite>

@@ -1,0 +1,831 @@
+{
+  "_readme": [
+    "Ordered plan for deleting automation-created rows from TPTrac before each suite run.",
+    "",
+    "ORDER runs low -> high. No cascade is assumed, so a child row MUST have a lower order",
+    "than the parent it references, or the run fails on a foreign key and rolls back.",
+    "",
+    "SCHEMA QUALIFICATION IS MANDATORY. TPTrac has same-named tables in different schemas",
+    "(UserMaster exists in BOTH auditor and vendor). An unqualified name would resolve by",
+    "the login's default schema and hit the wrong table.",
+    "",
+    "matchBy selects how a row is recognised as automation-created:",
+    "  configValue -> column = <value from a test-data properties file>   (exact, one row)",
+    "  namePrefix  -> column LIKE 'AUTO_%' ESCAPE '\\'                     (records automation names)",
+    "  createdBy   -> column LIKE '<appUser>%' ESCAPE '\\'                 (tables with no name column)",
+    "",
+    "The Users entries use configValue and bind with '=', never LIKE, so each can only ever",
+    "match the single account the tests create. They read the SAME properties keys the tests",
+    "read, so changing a user id in users.properties moves the cleanup with it.",
+    "",
+    "VERIFIED against the live TPTrac schema: the only foreign keys pointing at",
+    "auditor.UserMaster are auditor.UserLogin.UserID, auditor.UserOTP.UserID and",
+    "auditor.UserRoles.UserID. auditor.UserCredentialHistory has a UserID column but no FK,",
+    "so it cannot block the delete — it is cleaned to avoid leaving orphan rows.",
+    "",
+    "auditor.UserAuditTrail is deliberately NOT cleaned. It is an audit log; deleting from it",
+    "would destroy the record that the automation ever acted, which is exactly what an audit",
+    "trail exists to keep.",
+    "",
+    "DO NOT add the master.Vendor* tables. Despite the names they are reference data, not",
+    "vendor records: VendorCitymaster holds 1215 cities, VendorTypeMaster/VendorRiskmaster/",
+    "VendorStatusMaster are lookup lists. A vendor in the UI is a row in vendor.MemberMaster."
+  ],
+
+  "entities": [
+    {
+      "_section": "Observations raised by the auditor's review — vendor.ObservationsMaster.",
+      "_ordering": "NEGATIVE ORDERS, deliberately: these must run before EVERYTHING else, and the plan already occupies 1 upwards. This is not stylistic. vendor.ObservationsMaster holds three verified foreign keys — NodeDataID -> vendor.NodeAnswersDraft, MasterNodeDataID -> master.NodeAnswers, QuestionnaireResponseID -> vendor.QuestionnaireResponse — and the plan deletes all three of those parents at orders 4, 5 and 7. Leave observations in place and those deletes fail on a foreign key, the whole transaction rolls back, and with cleanup.failFast=true the entire suite aborts before a single test runs. Children (evidences, framework links) go before the observation rows themselves.",
+      "_identification": "By MemberID — the vendor the observation belongs to. Matching on AssessmentID was tried first and was NOT enough: it deleted 5 of the 7 rows present, because observations left behind by the negative tests carry a QuestionnaireResponseID but no AssessmentID. The two survivors then blocked the QuestionnaireResponse delete at order 7 and rolled the entire cleanup back, aborting the suite before a single test ran. MemberID catches every observation belonging to this vendor whichever foreign-key path it uses, and stays narrow because the vendor itself is created and destroyed by this suite — nothing a human raised can match it.",
+      "_note": "Verified against the live schema: ObservationsMaster(ObservationID, AssessmentID, ObservationTitle, ...); ObservationEvidences.ObservationID and ObservationFrameworkLN.ObservationID carry no declared foreign key, so they cannot block the delete — they are cleaned to avoid leaving orphan rows that accumulate every run.",
+
+      "name": "observation_review_comments",
+      "order": -4,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.ReviewComments WHERE ObservationID IN (SELECT ObservationID FROM vendor.ObservationsMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))",
+      "_note": "The comments exchanged on an observation — the auditor's when it is raised, and the vendor's when it responds. Found by asking the schema which tables carry an ObservationID rather than by assuming: this one is not named 'Observation*' and would have been missed, leaving orphan rows behind every run. Ordered before the observation rows it references.",
+      "_coversApprovalModule": "AuditorObservationApproval — the auditor approving and closing the vendor's responses — needs NO additional delete, and this records why rather than leaving the next reader to re-derive it. That module writes in exactly two places, both already cleared here: its review comments land in this table with IsAuditorComment=1 (the vendor's carry 0), and its approvals are UPDATES to vendor.ObservationsMaster.StatusID, which walks 8 (Claim Closed) -> 9 (Claim Closed Approved) -> 17 (Closed) on rows that order -1 deletes outright. Confirmed against master.ObservationStatusMaster and the live rows, not assumed. Adding a delete for the module would remove nothing that these two do not already remove — and a cleanup step that appears to do work while doing none is worse than no step at all."
+    },
+    {
+      "name": "observation_evidences",
+      "order": -3,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.ObservationEvidences WHERE ObservationID IN (SELECT ObservationID FROM vendor.ObservationsMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "observation_framework_links",
+      "order": -2,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.ObservationFrameworkLN WHERE ObservationID IN (SELECT ObservationID FROM vendor.ObservationsMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "observations",
+      "order": -1,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.ObservationsMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)",
+      "_note": "The parent row. The observations the review raises are numbered Title 1..Title n, but they are matched through the assessment rather than by that name — a title is free text an auditor could reuse on a real observation."
+    },
+
+    {
+      "_section": "Assessment Calendar — vendor.AssessmentCalendarMaster.",
+      "_ordering": "1-10, the FIRST block in the plan. Assessments sit at the BOTTOM of the dependency graph: a calendar row points at our vendor (MemberID) and at our questionnaire template (TemplateID), so it must go before the template deletes at 20-27 and well before the vendor delete at 50. Anything later would fail on a foreign key and roll the whole transaction back.",
+      "_identification": "Every row is found THROUGH the automation vendor — MemberID resolved from vendor.MemberMaster.Name, reading the same vendors.properties key the Vendor tests use. That is what keeps this narrow: it can only ever match assessments raised against the vendor this suite creates and destroys, never a real QA assessment belonging to another vendor. Nothing here matches on CreatedBy, because the suite signs in as the shared secureyesdev\\tptrac account, which also owns genuine data.",
+      "_fkGraph": "Verified from sys.foreign_keys. Declared children of vendor.AssessmentCalendarMaster.AssessmentID: master.NodeAnswers, vendor.NodeAnswersDraft, vendor.Assessment_ReviewComments, vendor.FWControlQuestionResponse, vendor.QuestionnaireResponse. Two more tables carry AssessmentID WITHOUT a declared FK (auditor.AssessmentCalendarMasterComments, master.AssessmentRoles) — they would not block the delete, but leaving them behind would orphan rows that accumulate every run, so they are removed too. The evidence tables key on QuestionnaireResponseID rather than AssessmentID, which is why they are cleared FIRST, before the responses that identify them are gone.",
+
+      "name": "assessment_evidences",
+      "order": 1,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.SelfAssessmentEvidences WHERE QuestionnaireResponseID IN (SELECT QuestionnaireResponseID FROM vendor.QuestionnaireResponse WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)))"
+    },
+    {
+      "name": "assessment_evidences_draft",
+      "order": 2,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.SelfAssessmentEvidencesDraft WHERE QuestionnaireResponseID IN (SELECT QuestionnaireResponseID FROM vendor.QuestionnaireResponse WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)))"
+    },
+    {
+      "name": "assessment_review_comments",
+      "order": 3,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.Assessment_ReviewComments WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_node_answers",
+      "order": 4,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.NodeAnswers WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_node_answers_draft",
+      "order": 5,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.NodeAnswersDraft WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_fw_control_responses",
+      "order": 6,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.FWControlQuestionResponse WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_questionnaire_responses",
+      "order": 7,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.QuestionnaireResponse WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))",
+      "_note": "Must run AFTER both evidence deletes at 1-2, which locate their rows through these responses."
+    },
+    {
+      "name": "assessment_calendar_comments",
+      "order": 8,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM auditor.AssessmentCalendarMasterComments WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_roles",
+      "order": 9,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.AssessmentRoles WHERE AssessmentID IN (SELECT AssessmentID FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?))"
+    },
+    {
+      "name": "assessment_calendar",
+      "order": 10,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.AssessmentCalendarMaster WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)",
+      "_note": "The parent row. The UI's delete is a SOFT delete (IsDeleted = 1), so a calendar entry removed through the screen still occupies its slot; this hard-deletes it, which is what lets the same assessment be scheduled again next run."
+    },
+
+    {
+      "_section": "Questionnaire Templates — master.QuestionnaireTemplate.",
+      "_ordering": "20-27 — a CONTIGUOUS band owned entirely by this module, and deliberately BEFORE the questions at 90+. Contiguity is not cosmetic: cleanup.orderRange takes a single range, so scattering this module across gaps would force a range that also swept in other modules' tasks. An earlier numbering did exactly that, and the range 66-77 pulled in the Vendor Deployment deletes at 70-73, which failed on FK_MemberMaster_MemberCategoryID and rolled the whole transaction back. A template's rows in Questionnaire_TemplateLnk reference both the template and the questions in it, so the template block must be cleared first or the question deletes would be blocked by that link. Within this block: the publish targets (VendorCategory/Vendor links) go first, then the question links, then the template rows themselves.",
+      "_note": "Verified columns: QuestionnaireTemplate(TemplateID, Name, IsPublished, IsDeleted); the three link tables all key on TemplateID. Both the original and its clone are matched by NAME from templates.properties, so renaming either there keeps cleanup in step. Publishing is ONE-WAY in the UI — there is no Unpublish control — so removing the published row is only possible here, which is what makes the publish test repeatable.",
+
+      "name": "template_vendorCategoryLnk",
+      "order": 20,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorCategoryLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)"
+    },
+    {
+      "name": "templateClone_vendorCategoryLnk",
+      "order": 21,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.clone.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorCategoryLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)"
+    },
+    {
+      "name": "template_vendorLnk",
+      "order": 22,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)",
+      "_note": "Normally deletes 0 rows: the tests publish to a Deployment model, not to a Vendor. Present so that a run which exercised the Vendor publishing mode still cleans up after itself."
+    },
+    {
+      "name": "templateClone_vendorLnk",
+      "order": 23,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.clone.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)"
+    },
+    {
+      "name": "template_questionLnk",
+      "order": 24,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.name",
+      "sql": "DELETE FROM master.Questionnaire_TemplateLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)"
+    },
+    {
+      "name": "templateClone_questionLnk",
+      "order": 25,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.clone.name",
+      "sql": "DELETE FROM master.Questionnaire_TemplateLnk WHERE TemplateID IN (SELECT TemplateID FROM master.QuestionnaireTemplate WHERE Name = ?)"
+    },
+    {
+      "name": "template_original",
+      "order": 26,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.name",
+      "table": "master.QuestionnaireTemplate",
+      "column": "Name"
+    },
+    {
+      "name": "template_clone",
+      "order": 27,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/templates.properties#template.clone.name",
+      "table": "master.QuestionnaireTemplate",
+      "column": "Name"
+    },
+
+    {
+      "_section": "Questionnaire Section Management — master.QuestionnaireSection.",
+      "_ordering": "90-96, independent of every other module: sections are referenced by questions and responses, not by vendors or users, so this block can sit anywhere. It is placed last simply to keep the plan readable.",
+      "_note": "Verified FK children of master.QuestionnaireSection: master.Questionnaire_SectionLnk.SectionID and vendor.QuestionnaireResponse.SectionID. Sections created by these tests have no questions, so both normally delete 0 rows — they are present because a section that HAD been linked could not be removed without them. The UI's delete is a SOFT delete (it sets IsDeleted = 1 and leaves the row), which is why cleanup hard-deletes: a soft-deleted row keeps occupying its name and the next run could not recreate it.",
+
+      "_questionOrdering": "Questions are deleted at 90-98, BEFORE the sections at 99-102, because a section cannot be removed while Questionnaire_SectionLnk still points at it. Within the question block the order is subtle and load-bearing: the six link tables at 90-95 identify our questions THROUGH Questionnaire_SectionLnk (the only thing tying a question to our section), so that link table can only be cleared at 96 — after it has served its purpose — and the questions themselves at 97-98, which is why THEY are matched by their text rather than by section.",
+
+      "name": "question_associationTypeLnk",
+      "order": 90,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_AssociationTypeLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+    {
+      "name": "question_controlLnk",
+      "order": 91,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_ControlLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+    {
+      "name": "question_templateLnk",
+      "order": 92,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_TemplateLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+    {
+      "name": "question_vendorCategoryLnk",
+      "order": 93,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_VendorCategoryLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+    {
+      "name": "question_vendorLnk",
+      "order": 94,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_VendorLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+    {
+      "name": "question_vendorTypeLnk",
+      "order": 95,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.section",
+      "sql": "DELETE FROM master.Questionnaire_VendorTypeLnk WHERE QuestionID IN (SELECT QuestionID FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?))"
+    },
+
+    {
+      "_section": "The section links themselves — cleared for ALL automation sections, after the tables above have used them to find our questions.",
+      "name": "section_new_question_link",
+      "order": 96,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.new.name",
+      "sql": "DELETE FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?)"
+    },
+    {
+      "name": "section_duplicate_question_link",
+      "order": 96,
+      "enabled": false,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.duplicate.name",
+      "sql": "DELETE FROM master.Questionnaire_SectionLnk WHERE SectionID IN (SELECT SectionID FROM master.QuestionnaireSection WHERE Name = ?)",
+      "_note": "Disabled: the duplicate and deletable fixtures never receive questions, so this would always delete 0 rows. Re-enable if a future test files questions under them."
+    },
+
+    {
+      "_section": "The five questions themselves — matched by TEXT, not by section.",
+      "_note": "They must be matched by text because order 96 has already deleted the Questionnaire_SectionLnk rows that tied them to our section; nothing else identifies them. One entry per question, so a sixth question means one more entry here alongside its row in questions.properties.",
+      "name": "question_1",
+      "order": 97,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.1",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question"
+    },
+    {
+      "name": "question_2",
+      "order": 98,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.2",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question"
+    },
+    {
+      "name": "question_3",
+      "order": 99,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.3",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question"
+    },
+    {
+      "name": "question_4",
+      "order": 100,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.4",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question"
+    },
+    {
+      "name": "question_5",
+      "order": 101,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.5",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question"
+    },
+    {
+      "name": "question_cancelled",
+      "order": 102,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/questions.properties#question.cancelled",
+      "table": "master.QuestionnaireLibrary",
+      "column": "Question",
+      "_note": "Safety net. The Cancel test must not save a question; if a regression made Cancel save, this stops the leak accumulating."
+    },
+
+    {
+      "_section": "Section parents — hard-deleted LAST, after every question that referenced them.",
+      "name": "section_new",
+      "order": 103,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.new.name",
+      "table": "master.QuestionnaireSection",
+      "column": "Name"
+    },
+    {
+      "name": "section_duplicate_fixture",
+      "order": 104,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.duplicate.name",
+      "table": "master.QuestionnaireSection",
+      "column": "Name"
+    },
+    {
+      "name": "section_deletable",
+      "order": 105,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.deletable.name",
+      "table": "master.QuestionnaireSection",
+      "column": "Name",
+      "_note": "The delete test soft-deletes this through the UI; this removes the row for real so the name is free again."
+    },
+    {
+      "name": "section_cancelled",
+      "order": 106,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/sections.properties#section.cancelled.name",
+      "table": "master.QuestionnaireSection",
+      "column": "Name",
+      "_note": "Safety net. The Cancel test must not create a section; if a regression made Cancel save, this stops the leak accumulating."
+    },
+
+    {
+      "_section": "Users module — the account created by the positive add-user test (TC05).",
+      "name": "newUser_login",
+      "order": 80,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.newUser.userId",
+      "sql": "DELETE FROM auditor.UserLogin WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "newUser_otp",
+      "order": 81,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.newUser.userId",
+      "sql": "DELETE FROM auditor.UserOTP WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "newUser_roles",
+      "order": 82,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.newUser.userId",
+      "sql": "DELETE FROM auditor.UserRoles WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "newUser_credential_history",
+      "order": 83,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.newUser.userId",
+      "sql": "DELETE FROM auditor.UserCredentialHistory WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+
+    {
+      "_section": "Users module — the second account, created by the duplicate-rejection test (TC15).",
+      "name": "duplicateUser_login",
+      "order": 84,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.duplicateUser.userId",
+      "sql": "DELETE FROM auditor.UserLogin WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "duplicateUser_otp",
+      "order": 85,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.duplicateUser.userId",
+      "sql": "DELETE FROM auditor.UserOTP WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "duplicateUser_roles",
+      "order": 86,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.duplicateUser.userId",
+      "sql": "DELETE FROM auditor.UserRoles WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "duplicateUser_credential_history",
+      "order": 87,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.duplicateUser.userId",
+      "sql": "DELETE FROM auditor.UserCredentialHistory WHERE UserID IN (SELECT UserID FROM auditor.UserMaster WHERE UserName = ?)"
+    },
+
+    {
+      "_section": "Parents — deleted last, after every child above.",
+      "name": "newUser",
+      "order": 88,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.newUser.userId",
+      "table": "auditor.UserMaster",
+      "column": "UserName"
+    },
+    {
+      "name": "duplicateUser",
+      "order": 89,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/users.properties#auditor.duplicateUser.userId",
+      "table": "auditor.UserMaster",
+      "column": "UserName"
+    },
+
+    {
+      "_section": "Vendor User Management module — vendor.UserMaster and its four FK children.",
+      "_ordering": "32-39, deliberately BEFORE the vendors at 40-52. A vendor user belongs to a vendor, so removing the vendor first would leave orphaned users even though no database foreign key enforces it — vendor.UserMaster references only vendor.Roles.",
+      "_note": "Verified FK children of vendor.UserMaster: vendor.UserCaptcha, vendor.UserLogin, vendor.UserOTP, vendor.UserRoles, all on .UserID. These are separate tables from the auditor-side ones cleaned at 10-31: auditor users live in auditor.UserMaster, vendor users in vendor.UserMaster, and the two schemas hold same-named tables.",
+
+      "name": "vendorUser_new_captcha",
+      "order": 32,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.new.userId",
+      "sql": "DELETE FROM vendor.UserCaptcha WHERE UserID IN (SELECT UserID FROM vendor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "vendorUser_new_login",
+      "order": 33,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.new.userId",
+      "sql": "DELETE FROM vendor.UserLogin WHERE UserID IN (SELECT UserID FROM vendor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "vendorUser_new_otp",
+      "order": 34,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.new.userId",
+      "sql": "DELETE FROM vendor.UserOTP WHERE UserID IN (SELECT UserID FROM vendor.UserMaster WHERE UserName = ?)"
+    },
+    {
+      "name": "vendorUser_new_roles",
+      "order": 35,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.new.userId",
+      "sql": "DELETE FROM vendor.UserRoles WHERE UserID IN (SELECT UserID FROM vendor.UserMaster WHERE UserName = ?)"
+    },
+
+    {
+      "_section": "Vendor user parents — after their children above, before the vendors.",
+      "_note": "Only the primary user needs child cleanup. The duplicate and cancelled fixtures are created but never signed in as, so they accumulate no login, OTP, captcha or role rows — their parent delete is sufficient.",
+      "name": "vendorUser_new",
+      "order": 36,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.new.userId",
+      "table": "vendor.UserMaster",
+      "column": "UserName"
+    },
+    {
+      "name": "vendorUser_duplicate_fixture",
+      "order": 37,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.duplicate.userId",
+      "table": "vendor.UserMaster",
+      "column": "UserName"
+    },
+    {
+      "name": "vendorUser_cancelled",
+      "order": 38,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendor-users.properties#vendorUser.cancelled.userId",
+      "table": "vendor.UserMaster",
+      "column": "UserName",
+      "_note": "Safety net. The Cancel test must not create a user; if a regression made Cancel save, this stops the leak accumulating."
+    },
+
+    {
+      "_section": "Vendor module — vendor.MemberMaster and its five FK children.",
+      "_ordering": "CRITICAL: vendors are deleted at 40-52, BEFORE the deployment models at 60+. A vendor holds a MemberCategoryID pointing at its deployment model, so removing the model first would fail on that foreign key and roll the whole cleanup back. Children before parent applies within this block too: 40-49 then 50-52.",
+      "_note": "Verified FK children of vendor.MemberMaster: auditor.MemberRiskResponseLN, master.Questionnaire_VendorLnk, master.QuestionnaireTemplate_VendorLnk, master.VendorOnboardingHistory, vendor.MemberFrameworks. VendorOnboardingHistory is the one that will actually have rows — the app writes onboarding history when a vendor is created. Neither Name nor MemberCode has a unique constraint in the database; uniqueness is enforced by the application, so cleanup keys on Name, which is what the grid displays.",
+
+      "name": "vendorA_onboarding_history",
+      "order": 40,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.VendorOnboardingHistory WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorA_frameworks",
+      "order": 41,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM vendor.MemberFrameworks WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorA_risk_response",
+      "order": 42,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM auditor.MemberRiskResponseLN WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorA_questionnaire_link",
+      "order": 43,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.Questionnaire_VendorLnk WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorA_questionnaire_template_link",
+      "order": 44,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorLnk WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+
+    {
+      "name": "vendorDup_onboarding_history",
+      "order": 45,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "sql": "DELETE FROM master.VendorOnboardingHistory WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorDup_frameworks",
+      "order": 46,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "sql": "DELETE FROM vendor.MemberFrameworks WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorDup_risk_response",
+      "order": 47,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "sql": "DELETE FROM auditor.MemberRiskResponseLN WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorDup_questionnaire_link",
+      "order": 48,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "sql": "DELETE FROM master.Questionnaire_VendorLnk WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+    {
+      "name": "vendorDup_questionnaire_template_link",
+      "order": 49,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorLnk WHERE MemberID IN (SELECT MemberID FROM vendor.MemberMaster WHERE Name = ?)"
+    },
+
+    {
+      "_section": "Vendor parents — after every vendor child above, before the deployment models.",
+      "name": "vendor_new",
+      "order": 50,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.new.name",
+      "table": "vendor.MemberMaster",
+      "column": "Name"
+    },
+    {
+      "name": "vendor_duplicate_fixture",
+      "order": 51,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.name",
+      "table": "vendor.MemberMaster",
+      "column": "Name"
+    },
+    {
+      "name": "vendor_cancelled",
+      "order": 52,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.cancelled.name",
+      "table": "vendor.MemberMaster",
+      "column": "Name",
+      "_note": "Safety net. The Cancel test must not create a vendor; if a regression made Cancel save, this stops the leak accumulating run after run."
+    },
+
+    {
+      "_section": "Departments created as a SIDE EFFECT of the vendor tests.",
+      "_note": "Choosing 'Others' as the Department reveals a mandatory 'Add New Department' field, and whatever is typed there becomes a NEW row in master.VendorAssociationMaster. Without these entries every vendor run would leave another department behind — the same way the abandoned 'Test'/'Test 1' rows accumulated in MemberCategories. Ordered AFTER the vendors at 50-52 because a vendor references its department by VendorAssociationID; removing the department first would fail on that foreign key.",
+      "name": "vendor_new_department",
+      "order": 55,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.newDepartment",
+      "table": "master.VendorAssociationMaster",
+      "column": "Name"
+    },
+    {
+      "name": "vendor_duplicate_department",
+      "order": 56,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.duplicate.newDepartment",
+      "table": "master.VendorAssociationMaster",
+      "column": "Name"
+    },
+    {
+      "name": "vendor_cancelled_department",
+      "order": 57,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/vendors.properties#vendor.cancelled.newDepartment",
+      "table": "master.VendorAssociationMaster",
+      "column": "Name"
+    },
+
+    {
+      "_section": "Vendor Deployment model module — master.MemberCategories.",
+      "_note": "The UI calls these 'Deployment models'; the table, route (/Sector) and Angular form controls still say Sector/Category from the feature's original naming. The UI DELETE is a SOFT delete (it sets IsDeleted = 1 and leaves the row), which is why cleanup must hard-delete: a soft-deleted row keeps occupying its name, so the next run could not recreate it. Rows created by these tests have no vendors, so the FK children below normally delete 0 rows — they are present because a model that HAD been linked could not be removed without them.",
+      "name": "modelA_questionnaire_link",
+      "order": 60,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelA.name",
+      "sql": "DELETE FROM master.Questionnaire_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+    {
+      "name": "modelA_questionnaire_template_link",
+      "order": 61,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelA.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+    {
+      "name": "modelB_questionnaire_link",
+      "order": 62,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelB.name",
+      "sql": "DELETE FROM master.Questionnaire_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+    {
+      "name": "modelB_questionnaire_template_link",
+      "order": 63,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelB.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+    {
+      "name": "duplicateModel_questionnaire_link",
+      "order": 64,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.duplicate.name",
+      "sql": "DELETE FROM master.Questionnaire_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+    {
+      "name": "duplicateModel_questionnaire_template_link",
+      "order": 65,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.duplicate.name",
+      "sql": "DELETE FROM master.QuestionnaireTemplate_VendorCategoryLnk WHERE MemberCategoryID IN (SELECT MemberCategoryID FROM master.MemberCategories WHERE CategoryName = ?)"
+    },
+
+    {
+      "_section": "Deployment model parents — hard-deleted after their links above.",
+      "name": "deployment_modelA",
+      "order": 70,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelA.name",
+      "table": "master.MemberCategories",
+      "column": "CategoryName"
+    },
+    {
+      "name": "deployment_modelB",
+      "order": 71,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.modelB.name",
+      "table": "master.MemberCategories",
+      "column": "CategoryName",
+      "_note": "The test soft-deletes this one through the UI; this removes the row for real so the name is free again."
+    },
+    {
+      "name": "deployment_duplicate_fixture",
+      "order": 72,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.duplicate.name",
+      "table": "master.MemberCategories",
+      "column": "CategoryName"
+    },
+    {
+      "name": "deployment_cancelled_model",
+      "order": 73,
+      "enabled": true,
+      "matchBy": "configValue",
+      "matchKey": "test-data/deployment-models.properties#deployment.cancelled.name",
+      "table": "master.MemberCategories",
+      "column": "CategoryName",
+      "_note": "Safety net. The Cancel test must not create anything; if a regression makes Cancel save, this stops the leak accumulating."
+    },
+
+    {
+      "_section": "Not yet active — awaiting their modules' test cases and schema confirmation.",
+      "name": "auditor_user_prefixed",
+      "order": 40,
+      "enabled": false,
+      "matchBy": "namePrefix",
+      "table": "auditor.UserMaster",
+      "column": "UserName",
+      "_note": "Catch-all for any AUTO_-prefixed auditor user a future test creates."
+    },
+    {
+      "name": "vendor_member",
+      "order": 50,
+      "enabled": false,
+      "matchBy": "namePrefix",
+      "table": "vendor.MemberMaster",
+      "column": "Name",
+      "_note": "This is the 'Vendor' of the UI. Enable when the Vendor module tests exist."
+    },
+    {
+      "name": "assessment",
+      "order": 60,
+      "enabled": false,
+      "matchBy": "createdBy",
+      "table": "vendor.AssessmentCalendarMaster",
+      "column": "CreatedBy",
+      "_note": "No name column, so CreatedBy is the only marker. Needs a DEDICATED automation login first — CreatedBy currently reads 'secureyesdev\\tptrac-...', an account humans also use, so enabling this as-is would delete their assessments too. Its FK children (Assessment_ReviewComments, FWControlQuestionResponse, NodeAnswers, NodeAnswersDraft, QuestionnaireResponse) must be added ahead of it."
+    }
+  ]
+}

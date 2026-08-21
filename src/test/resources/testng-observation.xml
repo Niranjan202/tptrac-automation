@@ -1,0 +1,20 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!--
+  VENDOR OBSERVATION RESPONSE MODULE ONLY.
+
+  For exercising the vendor's answer to observations an auditor has ALREADY raised. Run it with
+  cleanup disabled, or the pre-suite cleanup deletes the observations it is about to answer:
+
+    mvn test -DsuiteXmlFile=src/test/resources/testng-observation.xml -Dcleanup.enabled=false
+
+  It needs an assessment that is Approved with its observations Open. Submitting is one-way, so a
+  second run without freshly raised observations will correctly fail at TC03.
+-->
+<suite name="VendorObservationSuite">
+
+    <test name="VendorObservationRegression">
+        <classes>
+            <class name="com.framework.tests.vendor.VendorObservationResponse"/>
+        </classes>
+    </test>
+</suite>
