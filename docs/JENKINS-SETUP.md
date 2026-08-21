@@ -77,8 +77,8 @@ Jenkinsfile, so they must match exactly:
 
 | Credential ID | Username | Password |
 |---|---|---|
-| `tptrac-auditor` | auditor account (e.g. `secureyesdev\tptrac`) | its password |
-| `tptrac-vendor` | vendor account (e.g. `mo_bank_30@secureyesdev.com`) | its password |
+| `tptrac-auditor` | the auditor account the suite signs in with | its password |
+| `tptrac-vendor` | the vendor account the suite signs in with | its password |
 | `tptrac-db` | the SQL Server login used for test-data cleanup | its password |
 | `tptrac-smtp` | mail account used to send the report | its password |
 
