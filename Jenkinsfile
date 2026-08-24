@@ -26,9 +26,18 @@ pipeline {
 
     agent any
 
+    // THE NAMES ARE THIS SERVER'S, not conventional ones — they are looked up literally, and a
+    // build fails at startup with "No tool named ... found" if they do not match Manage Jenkins →
+    // Tools exactly. This Jenkins registers its JDK as "JAVA_HOME" and its Maven as "MVN_HOME".
+    //
+    // The JDK there is Zulu 21 while the project targets Java 17. That combination is fine and
+    // deliberate rather than overlooked: maven.compiler.target=17 in pom.xml makes javac emit
+    // 17-compatible bytecode, and a 21 runtime executes it. Changing the target to match the
+    // server would be the wrong fix — it would tie the project to whatever JDK this one machine
+    // happens to have.
     tools {
-        jdk 'JDK17'
-        maven 'Maven3'
+        jdk 'JAVA_HOME'
+        maven 'MVN_HOME'
     }
 
     options {
