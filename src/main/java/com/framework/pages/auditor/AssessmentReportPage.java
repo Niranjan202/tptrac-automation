@@ -754,7 +754,18 @@ public class AssessmentReportPage extends BasePage {
      * caption.
      */
     public int getObservationProgressPercentage() {
-        Locator bar = page.locator("div.progress-bar").first();
+        // SCOPED TO THE OBSERVATIONS BAR, via its own container. "div.progress-bar" alone takes
+        // the FIRST such element on the page, and this screen carries more than one — the
+        // questions view has its own. Locally the observations bar happened to be first and the
+        // reading was right by luck; on the Jenkins run it resolved to the other one and reported
+        // 0% while the banner beside it already said 5 of 5 closed. A test that contradicts the
+        // screen next to it is worse than no test.
+        Locator bar = page.locator("div.progress.tblpro div.progress-bar").first();
+        if (bar.count() == 0) {
+            // The container class is the application's, so it could be restyled. Falling back
+            // keeps the reading working rather than failing over a class name.
+            bar = page.locator("div.progress-bar").first();
+        }
         if (bar.count() == 0) {
             throw new IllegalStateException("The observations view shows no progress bar.");
         }

@@ -146,16 +146,28 @@ public class BaseTest {
         sessionNeedsRefresh = false;
     }
 
+    /**
+     * Everything that can cover the page and swallow the next test's clicks.
+     *
+     * ONE LIST, checked in both places below. They were previously two different lists, and the
+     * gap was silent: a lingering alert passed the entry check but not the re-check, so the reload
+     * never happened and the next test met a page where nothing was clickable.
+     *
+     *   - the spinner, raised during every server round-trip
+     *   - ".modal.show", a dialog the application left open
+     *   - ".modal-backdrop", the shade behind a dialog. It OUTLIVES the dialog when the
+     *     application fails to tear it down, so the page looks usable and is not: a Jenkins run
+     *     logged "still showing '.modal-backdrop' after 60000ms" six times and lost four vendor
+     *     tests to it, each waiting a full minute for a field it could never reach.
+     *   - ".error-container", the alert used for an expired session
+     */
+    private static final String[] BLOCKING_OVERLAYS = {
+        Interactions.LOADING_SPINNER, ".modal.show", ".modal-backdrop", ".error-container"
+    };
+
     /** True when an overlay is still covering the page after being given time to clear. */
     private boolean isBlockedByOverlay() {
-        // ".error-container" belongs here as much as the spinner and the modal. It is the alert
-        // TPTrac raises for an expired session, and its backdrop blocks the page exactly the same
-        // way — but it was not listed, so a session popup left on screen by one test did not
-        // trigger the reload, and the next test began against a page where nothing was
-        // clickable. Every click then ran out its full timeout.
-        if (!isShowing(Interactions.LOADING_SPINNER)
-                && !isShowing(".modal.show")
-                && !isShowing(".error-container")) {
+        if (!anyOverlayShowing()) {
             return false;
         }
         try {
@@ -164,7 +176,16 @@ public class BaseTest {
         } catch (RuntimeException e) {
             // Still spinning: that is exactly the case the reload exists for.
         }
-        return isShowing(Interactions.LOADING_SPINNER) || isShowing(".modal.show");
+        return anyOverlayShowing();
+    }
+
+    private boolean anyOverlayShowing() {
+        for (String selector : BLOCKING_OVERLAYS) {
+            if (isShowing(selector)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isShowing(String selector) {

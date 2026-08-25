@@ -180,9 +180,18 @@ pipeline {
                                         'target/TPTrac-Test-Summary.pdf',
                              allowEmptyArchive: true, fingerprint: false
 
-            // Allure's own Jenkins view, which keeps a trend across builds independently of the
-            // emailed report.
-            allure includeProperties: false, jdk: '', results: [[path: 'target/allure-results']]
+            // NO "allure" STEP HERE, deliberately. The Allure Jenkins plugin is not installed on
+            // this controller, and calling a step that does not exist does not degrade gracefully
+            // — it throws NoSuchMethodError, which aborts the whole post block. That is what
+            // failed the first real build: the tests, the report and the artifacts were all fine,
+            // and the build still went red because a reporting nicety was missing. Worse, it
+            // aborted before the history was carried out below, so the next run would have had no
+            // trend either.
+            //
+            // Nothing is lost that matters: the interactive HTML report is archived above and
+            // emailed, and its TREND panel is built from the history this stage preserves — that
+            // does not depend on the plugin. If the plugin is installed later, add back:
+            //     allure includeProperties: false, jdk: '', results: [[path: 'target/allure-results']]
 
             // Carried out of the workspace so the next build has a trend to plot.
             script {
