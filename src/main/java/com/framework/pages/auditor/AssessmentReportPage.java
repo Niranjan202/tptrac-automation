@@ -769,12 +769,49 @@ public class AssessmentReportPage extends BasePage {
         if (bar.count() == 0) {
             throw new IllegalStateException("The observations view shows no progress bar.");
         }
-        String width = bar.getAttribute("style");
-        if (width == null) {
+        // READ THE CLASS FIRST. The application states the percentage as a utility class —
+        // "progress-bar w-pct-100" — and leaves the style attribute EMPTY. Reading only the
+        // inline width therefore reported 0% for a bar that was plainly full, and did it twice:
+        // once against a screen whose banner beside it said "Closed Observations (5 Out Of 5)".
+        //
+        // The inline style is still read as a fallback because the application does use it in
+        // some states (an earlier reading of this same bar showed style width 0%), and the
+        // rendered geometry as a last resort, so the value survives either representation.
+        String classes = bar.getAttribute("class");
+        if (classes != null) {
+            Matcher fromClass = Pattern.compile("w-pct-(\\d+)").matcher(classes);
+            if (fromClass.find()) {
+                return Integer.parseInt(fromClass.group(1));
+            }
+        }
+
+        String style = bar.getAttribute("style");
+        if (style != null) {
+            Matcher fromStyle = Pattern.compile("width\\s*:\\s*(\\d+(?:\\.\\d+)?)%").matcher(style);
+            if (fromStyle.find()) {
+                return (int) Math.round(Double.parseDouble(fromStyle.group(1)));
+            }
+        }
+        return renderedPercentage(bar);
+    }
+
+    /**
+     * The bar's width as a percentage of its track, measured from what the browser actually drew.
+     *
+     * Independent of how the application chose to express the width — class, inline style or
+     * stylesheet — so it keeps working if that changes again.
+     */
+    private int renderedPercentage(Locator bar) {
+        try {
+            Object ratio = bar.evaluate(
+                    "e => { const p = e.parentElement; if (!p) return 0;"
+                            + " const w = e.getBoundingClientRect().width;"
+                            + " const t = p.getBoundingClientRect().width;"
+                            + " return t > 0 ? Math.round((w / t) * 100) : 0; }");
+            return ratio instanceof Number ? ((Number) ratio).intValue() : 0;
+        } catch (RuntimeException e) {
             return 0;
         }
-        Matcher m = Pattern.compile("width\\s*:\\s*(\\d+(?:\\.\\d+)?)%").matcher(width);
-        return m.find() ? (int) Math.round(Double.parseDouble(m.group(1))) : 0;
     }
 
     /** Waits for the progress bar to reach a percentage, returning what it settled on. */

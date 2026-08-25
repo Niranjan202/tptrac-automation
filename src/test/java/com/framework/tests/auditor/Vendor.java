@@ -527,12 +527,36 @@ public class Vendor extends BaseTest {
     }
 
     /** Walks the wizard to the Contact step with valid Vendor-step data. */
+    /**
+     * Opens the Add Vendor wizard and advances it to the Contact step.
+     *
+     * USES THE CANCELLED-VENDOR FIXTURE, NOT THE REAL ONE, and that is the whole point of this
+     * method. It previously filled in the name and department that TC01 creates for real — so by
+     * the time these tests ran, the application refused to advance with "Vendor Name already
+     * exists in application" and "Department already exists. Please enter a new department". The
+     * wizard stayed on step one, the Contact fields never rendered, and four tests each spent a
+     * full minute waiting for a field that could not appear. The failure message named the
+     * missing field, which pointed at the Contact step and hid the real cause a page earlier.
+     *
+     * These tests only need a wizard sitting on the Contact step; they always cancel and never
+     * create anything. The cancelled fixture exists for exactly that, and the cleanup plan
+     * already covers both values (orders 52 and 57) should a run ever leave something behind.
+     */
     private AddVendorWizard openWizardOnContactStep() {
         AddVendorWizard wizard = loginAndOpenVendor().openAddVendorWizard();
-        wizard.enterVendorName(NAME);
+        wizard.enterVendorName(data.get("vendor.cancelled.name"));
         wizard.selectDeploymentModel(DEPLOYMENT_MODEL);
-        wizard.selectDepartment(DEPARTMENT, NEW_DEPARTMENT);
+        wizard.selectDepartment(DEPARTMENT, data.get("vendor.cancelled.newDepartment"));
         wizard.clickNext();
+
+        // PROVE the wizard actually advanced, here, where the reason is still visible. Without
+        // this the failure surfaces later as "field not found" and reads like a locator problem.
+        if (!wizard.isOnContactStep()) {
+            throw new IllegalStateException(
+                    "The wizard would not advance to the Contact step, so the Contact validation "
+                            + "cannot be exercised. The Vendor step is refusing the form — the "
+                            + "screen says: " + wizard.getInlineValidationMessages());
+        }
         return wizard;
     }
 
