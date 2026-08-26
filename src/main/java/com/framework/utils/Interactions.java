@@ -35,7 +35,10 @@ public final class Interactions {
      * so an absent element is not an error.
      */
     public static void waitForLoadingToFinish(Page page) {
-        waitForLoadingToFinish(page, ConfigReader.getTimeout());
+        // The SPINNER budget, not the element one. See ConfigReader.getSpinnerTimeout() for why
+        // they are separate; briefly, a control that is missing after a minute is missing, but a
+        // server saving five answers with two attachments may honestly need longer.
+        waitForLoadingToFinish(page, ConfigReader.getSpinnerTimeout());
     }
 
     /**

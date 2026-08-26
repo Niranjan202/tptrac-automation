@@ -109,6 +109,34 @@ public final class ConfigReader {
     }
 
     /**
+     * How long the loading spinner may stay up before the wait gives up.
+     *
+     * SEPARATE FROM {@link #getTimeout()} because the two answer different questions. The element
+     * timeout asks "is this control on the screen?" — if it is not there after a minute it is not
+     * coming, and failing fast is right. The spinner asks "has the server finished?", and some
+     * operations legitimately take longer than any element lookup should: the vendor submission
+     * saves five answers with a PDF and a spreadsheet attached.
+     *
+     * Sharing one number made that trade-off impossible. A Jenkins run broke on exactly this —
+     * "still showing its loading spinner after 60000ms" during the upload-and-save test — and
+     * because the whole suite is one ordered chain, that single timeout cost 42 test results.
+     *
+     * Defaults to the element timeout, so nothing changes unless an environment sets it.
+     */
+    public static int getSpinnerTimeout() {
+        String raw = get("spinner.timeout", "SPINNER_TIMEOUT", null);
+        if (raw == null) {
+            return getTimeout();
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(
+                    "Config 'spinner.timeout' must be a whole number of milliseconds, got: " + raw, e);
+        }
+    }
+
+    /**
      * Timeout in ms for a whole-page navigation. Default 60000 — twice the element timeout.
      *
      * Deliberately separate from {@code timeout}: waiting for an element that should already
