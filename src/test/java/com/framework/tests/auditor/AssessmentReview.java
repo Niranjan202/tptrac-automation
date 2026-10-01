@@ -222,19 +222,40 @@ public class AssessmentReview extends BaseTest {
                 "Every question is reviewed but Submit is still disabled.");
     }
 
-    @Test(priority = 8, dependsOnMethods = "submitIsEnabledOnceEveryQuestionIsReviewed",
-            description = "TC08 - Verify that every observation raised during the review is Open")
+    // RUNS AFTER THE REVIEW IS SUBMITTED, which is why its priority is above TC09's despite the
+    // lower TC number. An observation is not Open the moment it is raised: the application saves
+    // it as Initiated (StatusID 1) and it reaches Open (StatusID 6) later. Checking before the
+    // submission therefore failed on 29 Sep against observations the run had genuinely saved —
+    // all five were in the database, simply not yet Open, so the Observations panel's
+    // Open/Closed buckets had nothing to list.
+    //
+    // Initiated is new: of the 166 observations on QA, the 38 Initiated ones all date from
+    // 15 Sep 2026 or later, while every other status reaches back to July. The state did not
+    // exist when this suite last ran green on 26 Aug, which is why the order was fine until now.
+    //
+    // The TC numbers are left alone deliberately — they identify the cases across historical
+    // reports, and renaming them would break the Allure trend for both.
+    // The method name still says "Open" because Allure matches a test's history by its full
+    // name: renaming it would start this case's trend over and lose every prior run. The
+    // description below is what the reports print, and that says what is actually verified.
+    @Test(priority = 9, dependsOnMethods = "theReviewIsSubmitted",
+            description = "TC08 - Verify that every observation is Plan Awaited once the review is submitted")
     @Severity(SeverityLevel.NORMAL)
-    @Description("Opens the Observations panel and checks each observation the review raised. "
-            + "The panel presents them ONE AT A TIME as a detail view rather than as a grid, so "
-            + "each is opened by its title and its status read from the panel's own caption.")
+    @Description("Opens the Observation Planning panel and checks each observation the review "
+            + "raised. The panel presents them ONE AT A TIME as a detail view rather than as a "
+            + "grid, so each is opened by its title and its status read from the panel's own "
+            + "caption, which reads 'Observation Status : Plan Awaited' at this stage.")
     public void everyObservationIsOpen() {
         AssessmentReportPage report = openTheReview();
         int total = report.getTotalQuestionCount();
 
-        report.openObservationsPanel();
+        // The PLANNING tile, not the Observations one. A raised observation sits in Observation
+        // Planning until its remediation plan is approved; the Observations tile counts the later
+        // stage and reads 0 here, so opening it found an empty panel and reported that the
+        // observations were missing when all five were present and correct.
+        report.openObservationPlanningPanel();
 
-        String expected = data.get("review.observation.statusAfterCreation");
+        String expected = data.get("review.observation.statusAfterReviewSubmitted");
         List<String> wrong = new ArrayList<>();
 
         for (int number = 1; number <= total; number++) {
@@ -252,7 +273,7 @@ public class AssessmentReview extends BaseTest {
                         + String.join(", ", wrong));
     }
 
-    @Test(priority = 9, dependsOnMethods = "everyObservationIsOpen",
+    @Test(priority = 8, dependsOnMethods = "submitIsEnabledOnceEveryQuestionIsReviewed",
             description = "TC09 - Verify that submitting the completed review is accepted")
     @Severity(SeverityLevel.BLOCKER)
     @Description("Submits the completed review and records whatever the application reports. "
@@ -396,20 +417,28 @@ public class AssessmentReview extends BaseTest {
     private void raiseObservation(AssessmentReportPage report, String observationTitle) {
         AddObservationDialog observation = report.openAddObservation();
 
-        Assert.assertEquals(observation.getStatus().isEmpty()
-                        ? data.get("review.observation.statusAfterCreation")
-                        : observation.getStatus(),
-                data.get("review.observation.statusAfterCreation"),
-                "A new observation should open in the Open state.");
+        // Read at the moment the form OPENS — nothing has been typed or saved yet, so this is
+        // the lifecycle's first state, not the state a saved observation reaches. TC08 checks
+        // the saved state separately, and that is the assertion that carries the meaning.
+        //
+        // The empty-status ternary that used to stand here substituted the EXPECTED value when
+        // the caption could not be read, so the assertion could not fail: a missing caption and
+        // a correct one were indistinguishable. That is why this only surfaced on 29 Sep,
+        // having silently verified nothing before then. Compared directly now — an unreadable
+        // caption is a genuine failure and should say so.
+        Assert.assertEquals(observation.getStatus(),
+                data.get("review.observation.statusOnOpen"),
+                "A newly opened Add Observation form should show the first state of the "
+                        + "observation lifecycle before anything is saved.");
 
         fillObservationExceptComment(observation, observationTitle);
         observation.enterComment(data.get("review.observation.comment"));
 
-        // The application fills Target Date itself from the Targeted Closure Date.
-        Assert.assertFalse(observation.getTargetDate().isBlank(),
-                "The application did not populate Target Date from the Targeted Closure Date, so "
-                        + "a mandatory field is empty and the save will be refused.");
-
+        // A Target Date assertion used to stand here, on the belief that the application derives
+        // one from the Targeted Closure Date. It does not, and there is no such field on this
+        // form — see AddObservationDialog's class comment for the probe and the data behind that.
+        // The save below is the real check: the application refuses an incomplete observation,
+        // so a form that saves is a form whose mandatory fields were satisfied.
         observation.save();
 
         // Waited for, not probed: the form closes once the server answers, and checking straight

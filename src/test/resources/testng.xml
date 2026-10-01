@@ -98,16 +98,50 @@
     </test>
 
     <!--
-      The vendor's answer to those observations — the fourth leg, and the one that closes the
-      loop. It runs LAST because it consumes what every block above produces:
+      OBSERVATION PLANNING — the phase TPTrac inserted between reviewing an assessment and
+      completing it, and the reason the two blocks below could not run from 15 Sep 2026 onwards.
+
+      An observation used to be Open the moment the auditor raised it. It now arrives Plan
+      Awaited and has to be planned before it opens:
+
+        vendor accepts it, dates it, submits   ->  Review Pending
+        auditor comments and approves, submits ->  Plan Approved, then Open
+
+      Only at the end of that does the assessment read Completed and its observations Open, which
+      is exactly the precondition VendorObservationRegression and AuditorObservationApproval-
+      Regression assert on. Without these two blocks the chain stops at Plan Awaited: on 29 Sep
+      2026 that cost four failures and twenty skips, none of which were defects in the modules
+      that reported them.
+
+      BOTH HALVES, IN THIS ORDER. The vendor files the plans and the auditor rules on them; the
+      auditor's Approve button stays disabled until the vendor has submitted, so the order is a
+      requirement of the application, not a preference.
+    -->
+    <test name="VendorObservationPlanningRegression">
+        <classes>
+            <class name="com.framework.tests.vendor.VendorObservationPlanning"/>
+        </classes>
+    </test>
+
+    <test name="AuditorObservationPlanApprovalRegression">
+        <classes>
+            <class name="com.framework.tests.auditor.AuditorObservationPlanApproval"/>
+        </classes>
+    </test>
+
+    <!--
+      The vendor's answer to those observations — and the one that closes the loop. It runs after
+      the planning blocks because it consumes what every block above produces:
 
         QuestionnaireAssessmentCreation  schedules the assessment
         VendorAssessmentSubmission       answers and submits it
         AssessmentReview                 reviews it and raises Title 1..n
+        VendorObservationPlanning        files a remediation plan for each
+        AuditorObservationPlanApproval   approves them, which opens the observations
         VendorObservationResponse        answers those observations
 
       It needs the assessment Approved with its observations Open, which exists only after the
-      review block above has run. Run alone it will correctly fail at its first assertion.
+      planning blocks above have run. Run alone it will correctly fail at its first assertion.
     -->
     <test name="VendorObservationRegression">
         <classes>

@@ -23,9 +23,18 @@ import java.util.regex.Pattern;
  *   Risk-Probability and Risk-Impact are BUTTON GROUPS - four buttons each
  *   (Critical / High / Medium / Low). Treating them as dropdowns silently selects nothing.
  *
- * TARGET DATE IS THE APPLICATION'S. It fills itself in from the Targeted Closure Date, so this
- * class reads it rather than writing it, and {@link #getTargetDate()} exists so a test can prove
- * the application actually populated it.
+ * THERE IS NO TARGET DATE ON THIS FORM. An earlier version of this class believed the
+ * application filled a Target Date in from the Targeted Closure Date, and offered a getter so a
+ * test could prove it. Both were wrong, and the form was probed on 29 Sep 2026 to be sure:
+ * the controls it renders are obsTitle, obsDate, obsDescription, impact, recommendation,
+ * closureDate, followUpDate and comments — there is no element with id targetDate anywhere in
+ * the DOM. The database agrees that no such derivation exists: across 166 observations
+ * ClosureDate is never null while TargetDate is null in 52 of them, and where TargetDate is set
+ * it holds a DIFFERENT date from ClosureDate. TargetDate belongs to the later remediation-plan
+ * workflow (Plan Awaited -> Plan Submitted -> Plan Approved), not to raising an observation.
+ *
+ * This mattered because Playwright's inputValue() waits for the element to be attached, so
+ * reading the absent field cost a full 60s and then reported a bare TimeoutError naming nothing.
  */
 public class AddObservationDialog {
 
@@ -89,7 +98,6 @@ public class AddObservationDialog {
     private static final String OBSERVATION_DATE = "#obsDate";
     private static final String CLOSURE_DATE = "#closureDate";
     private static final String FOLLOW_UP_DATE = "#followUpDate";
-    private static final String TARGET_DATE = "#targetDate";
     private static final String DESCRIPTION = "#obsDescription";
     private static final String IMPACT = "#impact";
     private static final String RECOMMENDATION = "#recommendation";
@@ -152,10 +160,6 @@ public class AddObservationDialog {
         Interactions.fill(page, page.locator(selector), date.format(DATE));
         page.keyboard().press("Escape");
         Interactions.waitForLoadingToFinish(page);
-    }
-
-    public String getTargetDate() {
-        return page.locator(TARGET_DATE).inputValue();
     }
 
     public String getTargetedClosureDate() {
@@ -273,8 +277,7 @@ public class AddObservationDialog {
                             + "incomplete or invalid. Values on the form — title: '" + getTitle()
                             + "', observation date: '" + getObservationDate()
                             + "', targeted closure: '" + getTargetedClosureDate()
-                            + "', follow up: '" + getFollowUpDate()
-                            + "', target date: '" + getTargetDate() + "'.");
+                            + "', follow up: '" + getFollowUpDate() + "'.");
         }
         Interactions.click(page, saveButton.last());
         Interactions.waitForLoadingToFinish(page);

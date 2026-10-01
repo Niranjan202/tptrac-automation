@@ -32,3 +32,7 @@ src/test/resources/config-local.properties
 
 # Workbooks produced by the Download Questions export; regenerated every run.
 downloads/
+
+# Playwright JS runner leftovers. This is a Java project driving Playwright through Maven;
+# "npx playwright test" finds no tests here and only drops this folder behind.
+test-results/

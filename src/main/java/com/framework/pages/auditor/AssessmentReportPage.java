@@ -385,6 +385,28 @@ public class AssessmentReportPage extends BasePage {
      * appears as the label beside the +Add link on the question form, and an unscoped match
      * there opens the Add Observation modal instead, which looks like an empty panel to a test.
      */
+    /**
+     * Opens the Observation Planning view — a DIFFERENT tile from the Observations one above.
+     *
+     * The screen carries three tiles: "n Questions", "n Observation Planning" and
+     * "n Observations". An observation the auditor raises lands in Observation Planning and
+     * stays there while it is Initiated or Plan Awaited; the Observations tile counts the later
+     * stage and reads 0 for a freshly reviewed assessment. Probed on 29 Sep 2026: with five
+     * observations raised and the review submitted, the tiles read "5 Observation Planning" and
+     * "0 Observations", and only the planning view lists Title 1-5.
+     *
+     * Note the singular: the planning tile says "Observation Planning", so it does NOT match a
+     * hasText("Observations") filter — which is exactly how a test looking for the raised
+     * observations ended up on the empty tile and reported that the panel listed nothing.
+     */
+    @Step("Open the Observation Planning panel")
+    public AssessmentReportPage openObservationPlanningPanel() {
+        click(page.locator("div.leftfilter")
+                .filter(new Locator.FilterOptions().setHasText("Observation Planning")).first());
+        waitForLoadingToFinish();
+        return this;
+    }
+
     @Step("Open the Observations panel")
     public AssessmentReportPage openObservationsPanel() {
         click(page.locator("div.leftfilter")
@@ -439,6 +461,63 @@ public class AssessmentReportPage extends BasePage {
         }
         String status = m.group(1);
         return status == null ? "" : status.trim();
+    }
+
+    // ------------------------------------------------------------------
+    // Submitting the approved remediation plans (Observation Planning)
+    //
+    // A DIFFERENT BUTTON FROM observationSubmitButton(). That one is "button.submitbtn", the
+    // class the later Observations screen uses; the planning screen's Submit is a plain
+    // "btn btn-primary", so the other locator matches NOTHING here — count 0, which reads as
+    // "not enabled" and makes clickWhenEnabled wait out its whole budget before reporting
+    // "the 'Submit' control never became enabled". That cost the 30 Sep 2026 investigation a
+    // detour: the raw DOM plainly showed an enabled Submit while the page object insisted there
+    // was none.
+    //
+    // :visible is load-bearing. The review's own Submit stays in the DOM behind this screen, and
+    // an unscoped .first() resolves to that stale control instead.
+    // ------------------------------------------------------------------
+
+    private Locator planSubmitButton() {
+        return page.locator("button.btn-primary:visible")
+                .filter(new Locator.FilterOptions()
+                        .setHasText(Pattern.compile("^\\s*Submit\\s*$", Pattern.CASE_INSENSITIVE)));
+    }
+
+    /** True once every plan carries a verdict and the application will accept the submission. */
+    public boolean isPlanSubmitEnabled() {
+        Locator submit = planSubmitButton();
+        return submit.count() > 0 && submit.first().isEnabled();
+    }
+
+    /**
+     * Waits for the planning Submit to become usable.
+     *
+     * Worth waiting rather than reading once: immediately after the last approval the screen has
+     * not caught up, and a single read there returns false against a button that is enabled a
+     * moment later.
+     *
+     * @return true if it became enabled within the timeout
+     */
+    public boolean awaitPlanSubmitEnabled() {
+        int budget = com.framework.utils.ConfigReader.getTimeout();
+        for (int waited = 0; waited < budget; waited += 250) {
+            if (isPlanSubmitEnabled()) {
+                return true;
+            }
+            page.waitForTimeout(250);
+        }
+        return false;
+    }
+
+    /** Submits the approved plans, answering the confirmation the application raises. */
+    @Step("Submit the approved observation plans")
+    public AssessmentReportPage submitObservationPlans() {
+        Interactions.clickWhenEnabled(page, planSubmitButton().first(), "Submit");
+        waitForLoadingToFinish();
+        confirmIfAsked();
+        waitForLoadingToFinish();
+        return this;
     }
 
     // Deliberately no getCurrentObservationTitle(): the caption "Observation Title" also appears
